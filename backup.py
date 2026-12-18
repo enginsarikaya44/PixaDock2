@@ -14,6 +14,7 @@ import zipfile
 
 from .config import DATA_DIR, USAGE_FILE
 from .shortcuts import SHORTCUT_DIR
+from .timers import normalize_pomodoro
 from .theme_core import normalize_scale, normalize_theme
 from .version import __version__
 from .i18n import tr
@@ -27,7 +28,8 @@ MAX_FILES = 2000
 KEEP_BACKUPS = 10
 # Başka bilgisayara taşınabilen ayarlar. Pencere konumları (x, y, bars) bilgisayara/monitöre özgüdür, dışarıda bırakılır.
 EXPORT_KEYS = ("custom", "order", "hidden", "pinned", "theme", "scale", "multi_monitor", "weather_loc",
-               "update_source", "update_auto", "start_size", "folder_size", "locked", "dock", "autohide", "reserve", "language")
+               "update_source", "update_auto", "start_size", "folder_size", "locked", "dock", "autohide", "reserve", "language",
+               "anim", "fs_hide", "game_mode", "timer_sound", "pomodoro")
 
 
 class BackupError(Exception):
@@ -148,7 +150,8 @@ def sanitize(settings):
             out = {g: [s for s in lst if _str(s, 80)] for g, lst in (v.items() if isinstance(v, dict) else []) if g in ("apps", "ctrl") and isinstance(lst, list)}
         elif k == "theme": out = normalize_theme(v)
         elif k == "scale": out = normalize_scale(v)
-        elif k in ("multi_monitor", "update_auto", "locked", "autohide", "reserve"): out = bool(v)
+        elif k in ("multi_monitor", "update_auto", "locked", "autohide", "reserve", "anim", "fs_hide", "game_mode", "timer_sound"): out = bool(v)
+        elif k == "pomodoro": out = normalize_pomodoro(v) if isinstance(v, dict) else None
         elif k == "dock": out = v if v in ("none", "top", "bottom") else None
         elif k == "language": out = v if v in ("tr", "en") else None
         elif k == "weather_loc": out = _clean_loc(v)

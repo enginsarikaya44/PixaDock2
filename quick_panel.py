@@ -11,7 +11,7 @@ from .winapi import (VK_K, VK_WIN, combo, run)
 from .theme import (pal, ss)
 from .theme_core import lighten
 from .themefx import (ThemeFx, ov_color, paint_panel)
-from .i18n import tr
+from .i18n import pct as pct_text, tr
 
 
 # ----------------------------- HIZLI AYARLAR PANELİ -----------------------------
@@ -129,8 +129,9 @@ class QuickPanel(ThemeFx, QWidget):
         v.addWidget(self.bright_box); self.bright_box.hide()
 
         foot = QHBoxLayout(); foot.setSpacing(0)
-        for text, uri in ((tr("Ses ayarları"), "ms-settings:sound"), (tr("Ağ ayarları"), "ms-settings:network-wifi"),
-                          (tr("Bluetooth ayarları"), "ms-settings:bluetooth"), (tr("Ekran"), "ms-settings:display")):
+        # "||bağlantı": panel dar olduğu için İngilizcede kısa etiketler (çubuktaki "Bluetooth settings" ipucu ayrı anahtar)
+        for text, uri in ((tr("Ses ayarları||bağlantı"), "ms-settings:sound"), (tr("Ağ ayarları||bağlantı"), "ms-settings:network-wifi"),
+                          (tr("Bluetooth ayarları||bağlantı"), "ms-settings:bluetooth"), (tr("Ekran||bağlantı"), "ms-settings:display")):
             b = QPushButton(text); b.setObjectName("link"); b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, u=uri: (self.close(), run("start " + u)))
             foot.addWidget(b)
@@ -178,7 +179,7 @@ class QuickPanel(ThemeFx, QWidget):
             pct = int(wmi); self._bmode = "wmi"
         if pct is not None and not self.bright_slider.isSliderDown():
             self.bright_slider.blockSignals(True); self.bright_slider.setValue(pct); self.bright_slider.blockSignals(False)
-            self.bright_label.setText(f"%{pct}")
+            self.bright_label.setText(pct_text(pct))
             if self.bright_box.isHidden():
                 self.bright_box.show(); QTimer.singleShot(0, self._place)
         self._update_tiles()
@@ -196,7 +197,7 @@ class QuickPanel(ThemeFx, QWidget):
         elif on:
             ssid = w[0] if w else None
             if ssid and w[1] is not None:
-                q = w[1]; sub = f"{ssid} • %{q}"; bars = 4 if q >= 75 else 3 if q >= 50 else 2 if q >= 25 else 1
+                q = w[1]; sub = f"{ssid} • {pct_text(q)}"; bars = 4 if q >= 75 else 3 if q >= 50 else 2 if q >= 25 else 1
             else: sub = ssid or tr("Bağlı değil")
         else: sub = tr("Kapalı")
         self.t_wifi.set_state(on, sub, bars)
@@ -230,11 +231,11 @@ class QuickPanel(ThemeFx, QWidget):
         pct = int(round(vol * 100))
         if not self.vol_slider.isSliderDown():
             self.vol_slider.blockSignals(True); self.vol_slider.setValue(pct); self.vol_slider.blockSignals(False)
-        self.vol_label.setText(f"%{pct}")
+        self.vol_label.setText(pct_text(pct))
         self.mute_btn.kind = "volmute" if self._muted else "vol"; self.mute_btn.update()
 
     def _on_volume(self, val):
-        self.audio.set_volume(val / 100.0); self.vol_label.setText(f"%{val}")
+        self.audio.set_volume(val / 100.0); self.vol_label.setText(pct_text(val))
         if self._muted and val > 0:
             self.audio.set_mute(False); self._muted = False; self.mute_btn.kind = "vol"; self.mute_btn.update()
 
@@ -260,7 +261,7 @@ class QuickPanel(ThemeFx, QWidget):
 
     # ---- parlaklık ----
     def _on_bright(self, val):
-        self.bright_label.setText(f"%{val}"); self._bright_t.start(250)
+        self.bright_label.setText(pct_text(val)); self._bright_t.start(250)
 
     def _apply_brightness(self):
         val, mode = self.bright_slider.value(), self._bmode

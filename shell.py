@@ -18,7 +18,9 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from . import backup
 from .appearance_panel import AppearancePanel
 from .bar import Taskbar
+from .calc_popup import CalcPopup
 from .calendar_popup import CalendarPopup
+from . import fullscreen
 from .config import CONFIG_FILE, LAT, LON
 from .folder_popup import FolderPopup
 from .icons import make_asset_pngs
@@ -27,6 +29,9 @@ from .quick_panel import QuickPanel
 from .settings_panel import SettingsPanel
 from .shortcuts import migrate_item, migrate_pin
 from .startmenu import StartMenu
+from .sys_popup import SysPopup
+from .sysmon import SysSampler
+from .timer_popup import TimerPopup
 from .theme import MENU_STYLE, pal, register_assets, set_scale, set_theme, ss
 from .theme_core import make_palette, normalize_scale, normalize_theme
 from .themefx import retheme_tree
@@ -34,6 +39,7 @@ from .update_ui import UpdateController
 from .util import crash
 from .version import APP_NAME
 from .weather import WeatherPopup
+from .widgets import set_animations
 from . import i18n
 from .i18n import tr
 
@@ -51,6 +57,7 @@ class Shell(QObject):
         self._last_weather = ("--°", 0)
         self._pad_ext = []; self._bt_batt = []
         set_theme(self.cfg.get("theme")); set_scale(self.cfg.get("scale"))
+        set_animations(self.cfg.get("anim", True))
         self._migrate_shortcuts()
         # ortak pencereler (hangi çubuktan açılırsa o çubuğun yanında görünür)
         self.start = StartMenu(self)
@@ -61,12 +68,20 @@ class Shell(QObject):
         self.folder_popup = FolderPopup(self)
         self.appearance = AppearancePanel(self)
         self.updater = UpdateController(self)
+        self.timer_popup = TimerPopup(self)
+        self.calc_popup = CalcPopup(self)
+        self.sys_popup = SysPopup(self)
+        self.sampler = SysSampler()
+        self._game_paused = False
         self.weather_full_ready.connect(self.weather_popup.update_data)
         # ortak arka plan yoklayıcıları
         self.media = MediaPoller()
         self.pads_poller = BatteryPoller(); self.pads_poller.updated.connect(self._on_pad_data)
         self._weather_timer = QTimer(self); self._weather_timer.timeout.connect(self.fetch_weather)
         self._auto_timer = QTimer(self); self._auto_timer.timeout.connect(self._check_auto_theme)
+        self._sys_timer = QTimer(self); self._sys_timer.timeout.connect(self._sample_sys)
+        self._tick_timer = QTimer(self); self._tick_timer.timeout.connect(self._timer_tick)
+        self._fs_timer = QTimer(self); self._fs_timer.timeout.connect(self._check_fullscreen)
 
     # ------------------------------------------------------------------ ayar dosyası
     def load_cfg(self):
@@ -104,10 +119,14 @@ class Shell(QObject):
         self.media.start(); self.pads_poller.start()
         threading.Thread(target=self.start.scan, daemon=True).start()
         self.fetch_weather(); self._weather_timer.start(15 * 60_000); self._auto_timer.start(60_000)
+        self._sys_timer.start(1000); self._fs_timer.start(1500)
+        self.timer_changed()
         app = QApplication.instance()
         for sig in (app.screenAdded, app.screenRemoved, app.primaryScreenChanged): sig.connect(self._screens_changed)
 
     def shutdown(self):
+        for t in ("_sys_timer", "_tick_timer", "_fs_timer"):
+            if hasattr(self, t): getattr(self, t).stop()
         for b in self.bars: b.appbar_remove()
         self.media.stop(); self.pads_poller.stop()
 
@@ -178,6 +197,71 @@ class Shell(QObject):
         if iid.startswith("w:"): self.apply_visibility()
         else: self.rebuild()
 
+    # ------------------------------------------------------------------ davranış seçenekleri
+    OPTION_DEFAULTS = {"anim": True, "fs_hide": True, "game_mode": True, "timer_sound": True}
+
+    def option(self, key):
+        return bool(self.cfg.get(key, self.OPTION_DEFAULTS.get(key, False)))
+
+    def set_option(self, key, on):
+        """Çubuk ayarları → Davranış: simge animasyonları, tam ekranda gizleme, oyun modu, zamanlayıcı sesi."""
+        self.cfg[key] = bool(on); self.save_cfg()
+        if key == "anim": set_animations(on)
+        if key in ("fs_hide", "game_mode"): self._check_fullscreen()
+
+    # ------------------------------------------------------------------ tam ekran / oyun modu
+    def _check_fullscreen(self):
+        """Ön planda tam ekran bir uygulama/oyun varsa: o ekrandaki çubuk gizlenir (fs_hide) ve arka plan yoklamaları
+        (çalan medya, gamepad pili, sistem göstergesi) duraklatılır (game_mode). Çıkınca her şey geri gelir."""
+        hide, game = self.option("fs_hide"), self.option("game_mode")
+        mon = fullscreen.fullscreen_monitor() if (hide or game) else None
+        for b in self.bars:
+            b.set_fullscreen_hidden(bool(hide and mon is not None and fullscreen.monitor_of(int(b.winId())) == mon))
+        self.set_game_paused(bool(game and mon is not None))
+
+    def set_game_paused(self, on):
+        if on == self._game_paused: return
+        self._game_paused = on
+        if on: self.media.stop(); self.pads_poller.stop()
+        else: self.media.start(); self.pads_poller.start()
+
+    # ------------------------------------------------------------------ sistem göstergesi
+    def _sysmon_needed(self):
+        h = set(self.cfg.get("hidden", []))
+        return self.sys_popup.isVisible() or ("w:sysmon" not in h and any(b.isVisible() for b in self.bars))
+
+    def _sample_sys(self):
+        if self._game_paused or not self._sysmon_needed(): return
+        self.sample_now()
+
+    def sample_now(self):
+        snap = self.sampler.sample()
+        for b in self.bars: b.sysmon.on_data(snap)
+        self.sys_popup.on_data(snap, self.sampler.hist)
+
+    # ------------------------------------------------------------------ zamanlayıcı
+    def timer_changed(self):
+        """Zamanlayıcı durumu değişti: çubuk rozetlerini güncelle, çalışıyorsa saniyede 4 kez ilerlet."""
+        m = self.timer_popup.model
+        if m.running and not self._tick_timer.isActive(): self._tick_timer.start(250)
+        elif not m.running and self._tick_timer.isActive(): self._tick_timer.stop()
+        for b in self.bars: b.update_timer_badge()
+
+    def _timer_tick(self):
+        self.timer_popup.tick()
+        self.timer_changed()
+
+    def timer_alert(self):
+        """Geri sayım bitti: rozet kırmızı olur; tam ekran bir uygulama yoksa zamanlayıcı paneli odağı çalmadan açılır."""
+        self.timer_changed()
+        if self.timer_popup.isVisible() or not self.bars: return
+        if fullscreen.fullscreen_monitor() is not None: return
+        bar = next((b for b in self.bars if b.is_primary), self.bars[0])
+        self.timer_popup.open_at(bar._tool_anchor("timer"), activate=False)
+
+    def timer_reset(self):
+        self.timer_popup.model.reset(); self.timer_popup.sync(); self.timer_changed()
+
     def _on_pad_data(self, d):
         if "gp" in d: self._pad_ext = d.get("gp") or []
         if "bt" in d: self._bt_batt = d.get("bt") or []
@@ -215,8 +299,9 @@ class Shell(QObject):
 
     # ------------------------------------------------------------------ tema / ölçek / ekranlar
     def windows(self):
+        extra = [getattr(self, n, None) for n in ("timer_popup", "calc_popup", "sys_popup")]
         return list(self.bars) + [self.start, self.weather_popup, self.calendar_popup, self.folder_popup,
-                                  self.settings_panel, self.quick_panel, self.appearance]
+                                  self.settings_panel, self.quick_panel, self.appearance] + [w for w in extra if w is not None]
 
     def apply_theme(self):
         set_theme(self.cfg.get("theme"))

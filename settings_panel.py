@@ -18,7 +18,14 @@ QPushButton:hover { background: rgba(255,255,255,48); }
 """
 
 WIDGET_TOGGLES = [("w:meters", tr("Kullanım sayaçları")), ("w:nowplaying", tr("Çalan medya")), ("w:battery", tr("Pil durumu")),
-                  ("w:weather", tr("Hava durumu")), ("w:clock", tr("Saat / takvim"))]
+                  ("w:weather", tr("Hava durumu")), ("w:clock", tr("Saat / takvim")), ("w:sysmon", tr("Sistem göstergesi (CPU / RAM)"))]
+
+# (ayar anahtarı, etiket, açıklama) — Shell.option / set_option ile okunur ve yazılır
+BEHAVIOR_TOGGLES = [
+    ("anim", tr("Simge animasyonları"), tr("Üzerine gelince büyüme, tıklayınca zıplama")),
+    ("fs_hide", tr("Tam ekranda çubuğu gizle"), tr("Oyun, video ya da sunum tam ekrandayken o ekrandaki çubuk gizlenir")),
+    ("game_mode", tr("Oyun modu"), tr("Tam ekranda arka plan yoklamalarını (medya, gamepad, sistem göstergesi) duraklatır")),
+]
 
 class SettingsPanel(ThemeFx, QWidget):
     def __init__(self, bar):
@@ -26,7 +33,7 @@ class SettingsPanel(ThemeFx, QWidget):
                          Qt.WindowType.NoDropShadowWindowHint)
         self.bar = bar; self.body = None
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(500, 450)
+        self.setFixedWidth(520)
         ss(self, SETTINGS_STYLE)
         self.root = QVBoxLayout(self); self.root.setContentsMargins(22, 18, 22, 16); self.root.setSpacing(10)
 
@@ -56,6 +63,7 @@ class SettingsPanel(ThemeFx, QWidget):
         cols.addLayout(self._group(tr("UYGULAMA SİMGELERİ"), apps)); cols.addLayout(self._group(tr("KONTROL SİMGELERİ"), ctrl))
         bl.addLayout(cols)
         bl.addLayout(self._group(tr("BİLGİ ALANLARI"), WIDGET_TOGGLES, ncols=2))
+        bl.addLayout(self._behavior())
         bl.addStretch(1)
         foot = QHBoxLayout(); foot.addStretch(1)
         b_all = QPushButton(tr("Hepsini göster")); b_all.clicked.connect(lambda _=False: self.show_all())
@@ -63,16 +71,27 @@ class SettingsPanel(ThemeFx, QWidget):
         foot.addWidget(b_all); foot.addWidget(b_close); bl.addLayout(foot)
         self.root.addWidget(self.body)
 
+    def _behavior(self):
+        box = QVBoxLayout(); box.setSpacing(2)
+        t = QLabel(tr("DAVRANIŞ")); ss(t, "font-size:10px; font-weight:700; color:#7cc2ff; margin-bottom:2px;"); box.addWidget(t)
+        for key, label, hint in BEHAVIOR_TOGGLES:
+            cb = QCheckBox(label); cb.setChecked(self.bar.option(key)); cb.setToolTip(hint)
+            cb.toggled.connect(lambda on, k=key: self.bar.set_option(k, on))
+            h = QLabel(hint); h.setWordWrap(True); ss(h, "font-size:10px; color:#8fa0b5; margin-left:26px; margin-bottom:2px;")
+            box.addWidget(cb); box.addWidget(h)
+        return box
+
     def show_all(self):
         self.bar.cfg["hidden"] = [h for h in self.bar.cfg.get("hidden", []) if h.startswith("custom:")]
         self.bar.save_cfg(); self.bar.rebuild(); self.bar.apply_visibility(); self.refresh()
 
     def open_at(self, bar_rect):
-        g = self.bar.screen_geo(bar_rect); w, h = self.width(), self.height()
+        g = self.bar.screen_geo(bar_rect)
+        self.refresh(); self.adjustSize(); w, h = self.width(), self.height()
         x = max(g.left() + 8, min(bar_rect.center().x() - w // 2, g.right() - w - 8))
         y = bar_rect.top() - h - 10 if bar_rect.center().y() > g.center().y() else bar_rect.bottom() + 10
         y = max(g.top() + 8, min(y, g.bottom() - h - 8))
-        self.refresh(); self.move(x, y); self.show(); self.raise_(); self.activateWindow()
+        self.move(x, y); self.show(); self.raise_(); self.activateWindow()
 
     def changeEvent(self, e):
         if e.type() == QEvent.Type.ActivationChange and not self.isActiveWindow() and not self.bar._busy \

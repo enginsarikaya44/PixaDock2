@@ -176,6 +176,26 @@ def draw_icon(p, kind, r, tint=None):
         fill("#f4f7fb"); p.setOpacity(0.18); p.drawEllipse(QRectF(1, 1, 22, 22)); p.setOpacity(1)
         fill("#f4f7fb"); p.drawPolygon(QPolygonF([P(9.5, 7), P(9.5, 17), P(17.5, 12)]))
 
+    elif kind == "timer":                                   # kronometre: turuncu karo
+        tile("#ffb648", "#f06a1d"); stroke("#ffffff", 1.9)
+        p.drawEllipse(QRectF(5.5, 7, 13, 13)); p.drawLine(P(12, 13.5), P(12, 9.6)); p.drawLine(P(12, 13.5), P(14.8, 15.2))
+        stroke("#ffffff", 2.2); p.drawLine(P(10, 4.3), P(14, 4.3)); p.drawLine(P(17.4, 7.4), P(18.6, 6.2))
+
+    elif kind == "calc":                                    # hesap makinesi: gri-mavi karo, ekran + tuşlar
+        tile("#8b9bb4", "#46546b"); fill("#ffffff"); p.drawRoundedRect(QRectF(6, 5, 12, 4.2), 1.2, 1.2)
+        for i, (x, y) in enumerate(((6.2, 11.4), (10.6, 11.4), (15, 11.4), (6.2, 15.6), (10.6, 15.6), (15, 15.6))):
+            if i == 5: fill("#ffb648")
+            p.drawRoundedRect(QRectF(x, y, 2.9, 2.9), 0.8, 0.8)
+
+    elif kind == "shot":                                    # ekran görüntüsü: pembe karo, kırpma köşeleri + makas izi
+        tile("#ff7eb3", "#d63384"); stroke("#ffffff", 2.0)
+        for (x, y), (dx, dy) in (((5.5, 5.5), (1, 1)), ((18.5, 5.5), (-1, 1)), ((5.5, 18.5), (1, -1)), ((18.5, 18.5), (-1, -1))):
+            p.drawPolyline(QPolygonF([P(x, y + 4 * dy), P(x, y), P(x + 4 * dx, y)]))
+        fill("#ffffff"); p.drawEllipse(QRectF(9.4, 9.4, 5.2, 5.2))
+
+    elif kind == "pulse":                                   # sistem göstergesi başlığı: nabız çizgisi
+        stroke("#4da3ff", 2.0); p.drawPolyline(QPolygonF([P(2, 13), P(7, 13), P(9.5, 6), P(13, 19), P(15.5, 11), P(17, 13), P(22, 13)]))
+
     elif kind == "back":
         stroke("#f4f7fb", 2.2)
         p.drawLine(P(19, 12), P(6, 12))

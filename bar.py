@@ -8,7 +8,7 @@ import urllib.request
 import uuid
 from PyQt6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QTimer, Qt, pyqtSignal)
 from PyQt6.QtGui import (QBrush, QColor, QCursor, QLinearGradient, QPainter, QPen)
-from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QWidget)
+from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QToolTip, QWidget)
 from contextlib import contextmanager
 from datetime import datetime
 from .autostart import (_set_autostart, autostart_enabled)
@@ -30,7 +30,9 @@ from .theme import (STYLE, px, ss)
 from .themefx import (ThemeFx, paint_panel)
 from .util import _safe
 from .weather import WeatherPopup
-from .widgets import (BatteryWidget, IconButton, UsageMeter, act, sep)
+from .widgets import (BatteryWidget, IconButton, SysMonWidget, UsageMeter, act, sep)
+from . import screenshot as shots
+from .timers import short_badge
 from .winapi import (ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, MONITORINFO, RECT, VK_K, VK_MUTE, VK_VOL_DOWN, VK_VOL_UP, VK_WIN, combo, launch_target, open_path, press, run, shell32, user32)
 from .i18n import lang, tr
 
@@ -76,6 +78,10 @@ class Taskbar(ThemeFx, QWidget):
         if self.is_primary: return self.shell.cfg
         return self.shell.cfg.setdefault("bars", {}).setdefault(self.screen_key(), {})
 
+    timer_popup = property(lambda s: getattr(s.shell, "timer_popup", None))
+    calc_popup = property(lambda s: getattr(s.shell, "calc_popup", None))
+    sys_popup = property(lambda s: getattr(s.shell, "sys_popup", None))
+
     def apply_scale(self, rebuild=True):
         """Çubuğun ve ikonların boyutunu geçerli ölçeğe (Görünüm paneli) göre yeniden uygular."""
         self._root.setContentsMargins(px(14), px(8), px(14), px(8)); self._root.setSpacing(px(8))
@@ -85,7 +91,7 @@ class Taskbar(ThemeFx, QWidget):
         self.wicon.set_scaled(28, 20)
         ss(self.wtext, f"font-size:{px(13)}px; font-weight:700; color:#ffffff;")
         ss(self.clock, f"font-size:{px(13)}px; font-weight:700; color:#ffffff; padding:{px(2)}px {px(4)}px;")
-        self.battery.apply_scale(); self.nowplaying.apply_scale()
+        self.battery.apply_scale(); self.nowplaying.apply_scale(); self.sysmon.apply_scale()
         if rebuild: self.rebuild(); self.load_usage()
         QTimer.singleShot(30, self.place)
 
@@ -104,6 +110,8 @@ class Taskbar(ThemeFx, QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAcceptDrops(True); ss(self, STYLE)
         self._drag = None; self._hidden = False; self._leave = 0; self._screen = screen
+        self._fs_hidden = False                  # tam ekran bir uygulama/oyun açıkken gizlendi
+        self._timer_btn = None
         self._ab_on = False; self._ab_delta = 0; self._ab_key = None
         self.anim = QPropertyAnimation(self, b"pos", self); self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._dh_timer = QTimer(self); self._dh_timer.setSingleShot(True)
@@ -123,6 +131,7 @@ class Taskbar(ThemeFx, QWidget):
         self.nowplaying = NowPlaying(); self.sep_np = sp(); root.addWidget(self.nowplaying); root.addWidget(self.sep_np)
         self.nowplaying.size_changed.connect(lambda: QTimer.singleShot(50, self.place))
 
+        self.sysmon = SysMonWidget(); self.sysmon.clicked.connect(self.open_sys); root.addWidget(self.sysmon)
         self.battery = BatteryWidget(); root.addWidget(self.battery)
 
         # hava durumu saatin yanında (tıklayınca ayrıntılı pencere)
@@ -189,6 +198,9 @@ class Taskbar(ThemeFx, QWidget):
             ("mute",  "vol",       tr("Sesi aç/kapat  •  Tekerlek: ses"), lambda: press(VK_MUTE), None, None, None),
             ("voldn", "voldn",     tr("Sesi kıs"),                        lambda: press(VK_VOL_DOWN), None, None, None),
             ("volup", "volup",     tr("Sesi aç"),                         lambda: press(VK_VOL_UP), None, None, None),
+            ("timer", "timer",     tr("Zamanlayıcı (geri sayım, Pomodoro, kronometre)"), self.open_timer, None, None, None),
+            ("calc",  "calc",      tr("Hesap makinesi"),                  self.open_calc, None, None, None),
+            ("shot",  "shot",      tr("Ekran görüntüsü (bölge seç)\nSağ tık: diğer seçenekler"), self.take_region, None, None, None),
         ]
 
     def ordered(self, name, defs):
@@ -205,7 +217,7 @@ class Taskbar(ThemeFx, QWidget):
         return [d for d in out if d[0] not in hidden]
 
     def rebuild(self):
-        self._bt_btn = None
+        self._bt_btn = None; self._timer_btn = None
         for strip in (self.apps, self.ctrl):
             while strip.count():
                 w = strip.takeAt(0).widget()
@@ -222,7 +234,10 @@ class Taskbar(ThemeFx, QWidget):
                     b.wheelEvent = lambda e: press(VK_VOL_UP if e.angleDelta().y() > 0 else VK_VOL_DOWN)
                 if iid == "bt":
                     self._bt_btn = b
+                if iid == "timer":
+                    self._timer_btn = b
                 strip.addWidget(b)
+        self.update_timer_badge()
         QTimer.singleShot(30, self.place)
 
     # ---- Gamepad izleme ----
@@ -258,6 +273,75 @@ class Taskbar(ThemeFx, QWidget):
         btn = self.find_app_btn(item_id)
         trect = QRect(btn.mapToGlobal(QPoint(0, 0)), btn.size()) if btn else self.frameGeometry()
         self.folder_popup.open_folder(norm, name, trect, self.frameGeometry())
+
+    # ---- araçlar: zamanlayıcı, hesap makinesi, sistem, ekran görüntüsü ----
+    def _tool_anchor(self, item_id=None):
+        btn = None
+        if item_id:
+            for i in range(self.ctrl.count()):
+                w = self.ctrl.itemAt(i).widget()
+                if w is not None and w.item_id == item_id: btn = w
+        r = self.frameGeometry()
+        if btn is not None:                         # panel simgenin hizasında açılsın (çubuğun üst/alt kenarına göre)
+            c = btn.mapToGlobal(btn.rect().center()); r = QRect(c.x() - 1, r.top(), 2, r.height())
+        return r
+
+    def open_timer(self):
+        if self.timer_popup is not None: self.timer_popup.toggle_at(self._tool_anchor("timer"))
+
+    def open_calc(self):
+        if self.calc_popup is not None: self.calc_popup.toggle_at(self._tool_anchor("calc"))
+
+    def open_sys(self):
+        p = self.sys_popup
+        if p is None: return
+        c = self.sysmon.mapToGlobal(self.sysmon.rect().center()); r = self.frameGeometry()
+        p.toggle_at(QRect(c.x() - 1, r.top(), 2, r.height()))
+        if p.isVisible(): self.shell.sample_now()
+
+    def update_timer_badge(self):
+        """Zamanlayıcı simgesine kalan süre rozeti ve ilerleme halkası (çalışırken / duraklatılmışken)."""
+        btn, tp = self._timer_btn, self.timer_popup
+        if btn is None or tp is None: return
+        m = tp.model; base = tr("Zamanlayıcı (geri sayım, Pomodoro, kronometre)")
+        if not m.active():
+            btn.set_status(None, "", False); btn.setToolTip(base); return
+        if m.mode == "stopwatch":
+            badge = str(int(m.elapsed() // 60)) + "m" if m.elapsed() >= 60 else f"{int(m.elapsed())}s"
+            btn.set_status(None, badge, False)
+        else:
+            btn.set_status(m.progress(), "0" if m.finished else short_badge(m.remaining()), m.finished)
+        state = tr("Süre doldu!") if m.finished else (m.display() + ("" if m.running else "  " + tr("(duraklatıldı)")))
+        btn.setToolTip(base + "\n" + state)
+
+    def take_region(self):
+        """Windows Ekran Alıntısı ile bölge seçer; seçilen alan panoya kopyalanır (Win+Shift+S ile aynı)."""
+        for w in (self.start, self.weather_popup, self.calendar_popup, self.folder_popup, self.quick_panel):
+            if w.isVisible(): w.close()
+        QTimer.singleShot(180, lambda: run("start " + shots.REGION_URI))
+
+    @_safe
+    def save_screen(self):
+        """Çubuğun bulunduğu ekranın görüntüsünü Resimler\\Ekran Görüntüleri'ne PNG olarak kaydeder ve panoya kopyalar."""
+        scr = self._screen if (self._screen is not None and self._screen in QApplication.screens()) else QApplication.primaryScreen()
+        def grab():
+            pm = scr.grabWindow(0)
+            folder = shots.shots_dir(); os.makedirs(folder, exist_ok=True)
+            path = shots.unique_path(folder, shots.shot_filename())
+            ok = pm.save(path, "PNG")
+            QApplication.clipboard().setPixmap(pm)
+            btn = next((self.ctrl.itemAt(i).widget() for i in range(self.ctrl.count())
+                        if self.ctrl.itemAt(i).widget() is not None and self.ctrl.itemAt(i).widget().item_id == "shot"), None)
+            at = btn.mapToGlobal(btn.rect().topLeft()) if btn is not None else self.frameGeometry().topLeft()
+            QToolTip.showText(at, (tr("Kaydedildi ve panoya kopyalandı:\n{0}").format(path) if ok else tr("Görüntü kaydedilemedi.")), self)
+        QTimer.singleShot(250, grab)                      # menü kapansın, ekrana yansımasın
+
+    def set_fullscreen_hidden(self, on):
+        """Tam ekran uygulama/oyun bu çubuğun ekranındayken çubuğu gizler; çıkınca geri getirir."""
+        if on and not self._fs_hidden:
+            self._fs_hidden = True; self.hide()
+        elif not on and self._fs_hidden:
+            self._fs_hidden = False; self.show(); self.place()
 
     def toggle_weather(self):
         if self.weather_popup.isVisible():
@@ -478,6 +562,7 @@ class Taskbar(ThemeFx, QWidget):
                     or (hasattr(self, "weather_popup") and self.weather_popup.isVisible())
                     or (hasattr(self, "calendar_popup") and self.calendar_popup.isVisible())
                     or (hasattr(self, "folder_popup") and self.folder_popup.isVisible())
+                    or any(w is not None and w.isVisible() for w in (self.timer_popup, self.calc_popup, self.sys_popup))
                     or QApplication.activePopupWidget() is not None
                     or shown.adjusted(-10, -10, 10, 10).contains(pos))
             if keep: self._leave = 0
@@ -550,6 +635,7 @@ class Taskbar(ThemeFx, QWidget):
         np_on = "w:nowplaying" not in h
         self.nowplaying.setVisible(np_on); self.sep_np.setVisible(np_on)
         self.battery.user_hidden = "w:battery" in h; self.refresh_battery()
+        self.sysmon.setVisible("w:sysmon" not in h)
         self.wbtn.setVisible("w:weather" not in h)
         self.clock.setVisible("w:clock" not in h)
         self.load_usage()
@@ -581,6 +667,14 @@ class Taskbar(ThemeFx, QWidget):
             act(m, tr("Adını değiştir…"), lambda: self.rename_custom(btn.custom))
             act(m, tr("Kaldır"), lambda: self.remove_custom(btn.item_id))
         else:
+            if btn.item_id == "shot":
+                act(m, tr("Bölge seç (panoya kopyalanır)"), self.take_region)
+                act(m, tr("Bu ekranın görüntüsünü kaydet"), self.save_screen)
+                act(m, tr("Ekran görüntüleri klasörünü aç"), lambda: (os.makedirs(shots.shots_dir(), exist_ok=True), open_path(shots.shots_dir())))
+                m.addSeparator()
+            elif btn.item_id == "timer" and self.timer_popup is not None and self.timer_popup.model.active():
+                act(m, tr("Zamanlayıcıyı durdur ve sıfırla"), lambda: self.shell.timer_reset())
+                m.addSeparator()
             act(m, tr("Gizle"), lambda: self.hide_item(btn.item_id))
         self.exec_menu(m, gpos)
 

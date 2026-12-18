@@ -53,3 +53,8 @@ def tr(text):
     out = _table().get(text)
     if out is not None: return out
     return text.split("||", 1)[0]
+
+
+def pct(value):
+    """Yüzde yazımı: Türkçede "%45", İngilizcede "45%"."""
+    return f"{value}%" if _state["lang"] == "en" else f"%{value}"

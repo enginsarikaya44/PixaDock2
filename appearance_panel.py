@@ -8,7 +8,7 @@ from . import blur
 from .theme import pal, ss
 from .theme_core import (ACCENT_PRESETS, OPACITY_MAX, OPACITY_MIN, SCALE_MAX, SCALE_MIN, normalize_scale, normalize_theme)
 from .themefx import ThemeFx, paint_panel
-from .i18n import LANGUAGES, lang, tr
+from .i18n import LANGUAGES, lang, pct as pct_text, tr
 
 APPEARANCE_STYLE = """
 QLabel { color: #eef2f7; }
@@ -116,7 +116,7 @@ class AppearancePanel(ThemeFx, QWidget):
         self.sc_slider.valueChanged.connect(lambda val: (self.sc_label.setText(f"{val}%"), self._sc_timer.start(200)))
         prow = QHBoxLayout(); prow.setSpacing(6)
         for pct in (75, 100, 125, 150, 175):
-            b = QPushButton(f"%{pct}"); b.setObjectName("act"); b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b = QPushButton(pct_text(pct)); b.setObjectName("act"); b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, p=pct: self.sc_slider.setValue(p)); prow.addWidget(b)
         v.addLayout(prow)
 

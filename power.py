@@ -2,7 +2,7 @@
 import ctypes
 import os
 import re
-from .i18n import tr
+from .i18n import pct as pct_text, tr
 
 
 # ----------------------------- PİL -----------------------------
@@ -100,7 +100,7 @@ def pad_tooltip_lines(pads):
     """merge_pads sonucunu ipucu satırlarına çevirir."""
     lines = []
     for k, lvl, pct, st, name, charging in pads:
-        if pct is not None: info = f"%{pct}" + (tr(" ⚡ şarj oluyor") if charging else "")
+        if pct is not None: info = pct_text(pct) + (tr(" ⚡ şarj oluyor") if charging else "")
         elif st == "battery" and lvl is not None: info = _XI_BATT_LEVEL_NAMES[lvl]
         elif st == "wired": info = tr("Kablolu (veya pil bilgisi verilmiyor)")
         else: info = tr("pil bilgisi alınamadı")

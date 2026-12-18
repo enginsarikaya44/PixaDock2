@@ -10,7 +10,7 @@ from urllib.parse import quote
 from .widgets import IconButton
 from .theme import ss
 from .themefx import (ThemeFx, paint_panel)
-from .i18n import tr
+from .i18n import pct as pct_text, tr
 
 
 WMO_WEATHER = {
@@ -215,7 +215,7 @@ class WeatherPopup(ThemeFx, QWidget):
             self.desc_label.setText(desc)
             self.feel_label.setText(tr("Hissedilen: {0}°").format(feel))
             self.time_label.setText(datetime.now().strftime("%H:%M"))
-            self.val_hum.setText(f"%{hum}")
+            self.val_hum.setText(pct_text(hum))
             self.val_wind.setText(tr("{0} km/s").format(wind))
             self.val_rain.setText(f"{rain} mm")
 
